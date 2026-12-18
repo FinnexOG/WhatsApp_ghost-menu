@@ -1,0 +1,576 @@
+name: Android APK bauen
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Java einrichten
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK einrichten
+        uses: android-actions/setup-android@v3
+
+      - name: Android-Komponenten installieren
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Gradle einrichten
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Vollständiges Android-Projekt erstellen
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p android-project/app/src/main/java/de/chatstarter/app
+          mkdir -p android-project/app/src/main/res/values
+
+          cat > android-project/settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = 'ChatStarter'
+          include ':app'
+          EOF
+
+          cat > android-project/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > android-project/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          EOF
+
+          cat > android-project/app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'de.chatstarter.app'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'de.chatstarter.app'
+                  minSdk 23
+                  targetSdk 35
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat > android-project/app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <queries>
+                  <package android:name="com.whatsapp" />
+                  <package android:name="com.whatsapp.w4b" />
+              </queries>
+
+              <application
+                  android:allowBackup="false"
+                  android:label="Chat-Starter"
+                  android:supportsRtl="true"
+                  android:theme="@style/AppTheme">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > android-project/app/src/main/res/values/styles.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+                  <item name="android:fontFamily">sans</item>
+                  <item name="android:colorAccent">#168A63</item>
+                  <item name="android:windowActionModeOverlay">true</item>
+                  <item name="android:windowLightStatusBar">false</item>
+                  <item name="android:windowLightNavigationBar">false</item>
+              </style>
+          </resources>
+          EOF
+
+          cat > android-project/app/src/main/java/de/chatstarter/app/MainActivity.java <<'EOF'
+          package de.chatstarter.app;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.ActivityNotFoundException;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.res.Configuration;
+          import android.graphics.Color;
+          import android.graphics.Insets;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowInsets;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+
+          public final class MainActivity extends Activity {
+              private static final String[] THEMES = {
+                  "System", "Hell", "Dunkel"
+              };
+
+              private static final String[] FONT_NAMES = {
+                  "Standard", "Schmal", "Serif", "Monospace"
+              };
+
+              private static final String[] FONT_FAMILIES = {
+                  "sans-serif", "sans-serif-condensed", "serif", "monospace"
+              };
+
+              private static final String[] SIZE_NAMES = {
+                  "14", "16", "18", "20", "22"
+              };
+
+              private static final int[] SIZES = {
+                  14, 16, 18, 20, 22
+              };
+
+              private SharedPreferences preferences;
+              private LinearLayout content;
+              private boolean settingsPage;
+              private int backgroundColor;
+              private int foregroundColor;
+              private int mutedColor;
+              private int surfaceColor;
+              private Typeface font;
+              private int textSize;
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  preferences = getSharedPreferences("appearance", MODE_PRIVATE);
+
+                  if (savedInstanceState != null) {
+                      settingsPage = savedInstanceState.getBoolean("settings", false);
+                  }
+
+                  render();
+              }
+
+              @Override
+              protected void onSaveInstanceState(Bundle state) {
+                  state.putBoolean("settings", settingsPage);
+                  super.onSaveInstanceState(state);
+              }
+
+              private int index(String key, int fallback, int length) {
+                  int value = preferences.getInt(key, fallback);
+                  return value >= 0 && value < length ? value : fallback;
+              }
+
+              private int dp(int value) {
+                  return Math.round(value * getResources().getDisplayMetrics().density);
+              }
+
+              private void configureAppearance() {
+                  int theme = index("theme", 0, THEMES.length);
+                  boolean systemDark =
+                      (getResources().getConfiguration().uiMode
+                          & Configuration.UI_MODE_NIGHT_MASK)
+                      == Configuration.UI_MODE_NIGHT_YES;
+
+                  boolean dark = theme == 2 || (theme == 0 && systemDark);
+
+                  backgroundColor = Color.parseColor(dark ? "#101814" : "#F3F7F4");
+                  foregroundColor = Color.parseColor(dark ? "#F0F7F2" : "#14251B");
+                  mutedColor = Color.parseColor(dark ? "#B0C4B7" : "#52665A");
+                  surfaceColor = Color.parseColor(dark ? "#22352A" : "#DCEBE1");
+
+                  font = Typeface.create(
+                      FONT_FAMILIES[index("font", 0, FONT_FAMILIES.length)],
+                      Typeface.NORMAL
+                  );
+
+                  textSize = SIZES[index("size", 1, SIZES.length)];
+
+                  int flags = 0;
+
+                  if (!dark) {
+                      flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                      if (Build.VERSION.SDK_INT >= 26) {
+                          flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                      }
+                  }
+
+                  getWindow().getDecorView().setSystemUiVisibility(flags);
+                  getWindow().setStatusBarColor(backgroundColor);
+                  getWindow().setNavigationBarColor(backgroundColor);
+              }
+
+              private void render() {
+                  configureAppearance();
+
+                  LinearLayout outer = new LinearLayout(this);
+                  outer.setOrientation(LinearLayout.VERTICAL);
+                  outer.setBackgroundColor(backgroundColor);
+
+                  outer.setOnApplyWindowInsetsListener((view, insets) -> {
+                      int left;
+                      int top;
+                      int right;
+                      int bottom;
+
+                      if (Build.VERSION.SDK_INT >= 30) {
+                          Insets safe = insets.getInsets(
+                              WindowInsets.Type.systemBars()
+                              | WindowInsets.Type.displayCutout()
+                          );
+                          left = safe.left;
+                          top = safe.top;
+                          right = safe.right;
+                          bottom = safe.bottom;
+                      } else {
+                          left = insets.getSystemWindowInsetLeft();
+                          top = insets.getSystemWindowInsetTop();
+                          right = insets.getSystemWindowInsetRight();
+                          bottom = insets.getSystemWindowInsetBottom();
+                      }
+
+                      view.setPadding(left, top, right, bottom);
+                      return insets;
+                  });
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setFillViewport(true);
+
+                  content = new LinearLayout(this);
+                  content.setOrientation(LinearLayout.VERTICAL);
+                  content.setPadding(dp(20), dp(20), dp(20), dp(24));
+
+                  scroll.addView(content, new ScrollView.LayoutParams(
+                      ScrollView.LayoutParams.MATCH_PARENT,
+                      ScrollView.LayoutParams.WRAP_CONTENT
+                  ));
+
+                  outer.addView(scroll, new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.MATCH_PARENT
+                  ));
+
+                  setContentView(outer);
+                  outer.requestApplyInsets();
+
+                  if (settingsPage) {
+                      showSettings();
+                  } else {
+                      showHome();
+                  }
+              }
+
+              private TextView text(String value, int size, boolean bold, int color) {
+                  TextView label = new TextView(this);
+                  label.setText(value);
+                  label.setTextSize(size);
+                  label.setTextColor(color);
+                  label.setTypeface(
+                      font,
+                      bold ? Typeface.BOLD : Typeface.NORMAL
+                  );
+                  label.setPadding(0, dp(6), 0, dp(12));
+
+                  content.addView(label, new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT
+                  ));
+
+                  return label;
+              }
+
+              private void heading(String value) {
+                  text(value, textSize + 9, true, foregroundColor);
+              }
+
+              private void paragraph(String value) {
+                  text(value, textSize, false, mutedColor);
+              }
+
+              private void button(String title, boolean primary, Runnable action) {
+                  Button button = new Button(this);
+                  button.setText(title);
+                  button.setAllCaps(false);
+                  button.setTextSize(textSize);
+                  button.setTypeface(font, Typeface.BOLD);
+                  button.setTextColor(primary ? Color.WHITE : foregroundColor);
+                  button.setMinHeight(dp(54));
+                  button.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+                  GradientDrawable shape = new GradientDrawable();
+                  shape.setCornerRadius(dp(14));
+                  shape.setColor(
+                      primary ? Color.parseColor("#168A63") : surfaceColor
+                  );
+                  button.setBackground(shape);
+
+                  LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT
+                  );
+                  params.topMargin = dp(6);
+                  params.bottomMargin = dp(6);
+                  content.addView(button, params);
+
+                  button.setOnClickListener(view -> action.run());
+              }
+
+              private void showHome() {
+                  heading("Chat-Starter");
+                  paragraph("Dein Starter mit eigenem Theme und eigener Schrift.");
+
+                  button("WhatsApp öffnen", true, this::openWhatsApp);
+
+                  button("Einstellungen", false, () -> {
+                      settingsPage = true;
+                      render();
+                  });
+
+                  paragraph(
+                      "Die Anmeldung findet ausschließlich in der offiziellen "
+                      + "WhatsApp-App statt. Dieser Starter fragt keine Telefonnummer, "
+                      + "Passwörter oder Bestätigungscodes ab."
+                  );
+
+                  paragraph(
+                      "Themes und Schriftarten ändern nur diesen Starter, "
+                      + "nicht die Oberfläche von WhatsApp."
+                  );
+              }
+
+              private void choose(
+                  String title,
+                  String key,
+                  String[] options,
+                  int fallback
+              ) {
+                  new AlertDialog.Builder(this)
+                      .setTitle(title)
+                      .setSingleChoiceItems(
+                          options,
+                          index(key, fallback, options.length),
+                          (dialog, selection) -> {
+                              preferences.edit().putInt(key, selection).apply();
+                              dialog.dismiss();
+                              render();
+                          }
+                      )
+                      .setNegativeButton("Abbrechen", null)
+                      .show();
+              }
+
+              private void showSettings() {
+                  heading("Einstellungen");
+
+                  text("Mod-Menü", textSize + 5, true, foregroundColor);
+                  paragraph("Design und Schrift für deinen Starter.");
+
+                  button(
+                      "Theme: " + THEMES[index("theme", 0, THEMES.length)],
+                      false,
+                      () -> choose("Theme auswählen", "theme", THEMES, 0)
+                  );
+
+                  button(
+                      "Schriftart: "
+                          + FONT_NAMES[index("font", 0, FONT_NAMES.length)],
+                      false,
+                      () -> choose(
+                          "Schriftart auswählen", "font", FONT_NAMES, 0
+                      )
+                  );
+
+                  button(
+                      "Schriftgröße: "
+                          + SIZE_NAMES[index("size", 1, SIZE_NAMES.length)],
+                      false,
+                      () -> choose(
+                          "Schriftgröße auswählen", "size", SIZE_NAMES, 1
+                      )
+                  );
+
+                  text(
+                      "So sieht deine Schrift aus: Hallo! 0123456789",
+                      textSize,
+                      false,
+                      foregroundColor
+                  );
+
+                  text("Ghost Mode", textSize + 5, true, foregroundColor);
+                  paragraph(
+                      "WhatsApp erlaubt einem externen Starter nicht, "
+                      + "Datenschutzschalter automatisch zu ändern. "
+                      + "Hier findest du die echten Einstellungsmöglichkeiten."
+                  );
+
+                  button(
+                      "Lesebestätigungen und Status-Aufrufe",
+                      false,
+                      () -> info(
+                          "Lesebestätigungen",
+                          "In WhatsApp:\n\n"
+                          + "Einstellungen → Datenschutz → "
+                          + "Lesebestätigungen ausschalten.\n\n"
+                          + "Damit werden blaue Haken in Einzelchats ausgeschaltet. "
+                          + "Du siehst dann auch die Lesebestätigungen anderer "
+                          + "nicht mehr.\n\n"
+                          + "Für Status-Aufrufe: vor dem Anschauen ausschalten "
+                          + "und bis zum Ablauf des Status ausgeschaltet lassen. "
+                          + "Bei frühem Wiedereinschalten kann dein Aufruf "
+                          + "nachträglich sichtbar werden.\n\n"
+                          + "Gruppenchats und Abspielbestätigungen von "
+                          + "Sprachnachrichten haben Ausnahmen."
+                      )
+                  );
+
+                  button(
+                      "Online-Status verbergen",
+                      false,
+                      () -> info(
+                          "Online-Status",
+                          "In WhatsApp:\n\n"
+                          + "Einstellungen → Datenschutz → "
+                          + "Zuletzt online/Online.\n\n"
+                          + "Zuletzt online: Niemand.\n"
+                          + "Online: Wie bei „Zuletzt online“.\n\n"
+                          + "Du kannst dadurch ebenfalls eingeschränkt sehen, "
+                          + "wann andere zuletzt online oder online sind."
+                      )
+                  );
+
+                  button(
+                      "„Schreibt …“ ausblenden?",
+                      false,
+                      () -> info(
+                          "Nicht verfügbar",
+                          "Die offizielle WhatsApp-App hat dafür keinen "
+                          + "Datenschutzschalter. Dieser Starter kann die "
+                          + "Anzeige nicht unterdrücken."
+                      )
+                  );
+
+                  button(
+                      "Gelöschte Nachrichten anzeigen?",
+                      false,
+                      () -> info(
+                          "Nicht verfügbar",
+                          "Dieser Starter kann gelöschte WhatsApp-Nachrichten "
+                          + "nicht wiederherstellen und hat keinen Zugriff "
+                          + "auf deine Chats.\n\n"
+                          + "Er liest auch keine Benachrichtigungen mit."
+                      )
+                  );
+
+                  button("WhatsApp öffnen", true, this::openWhatsApp);
+
+                  button("Zurück zur Startseite", false, () -> {
+                      settingsPage = false;
+                      render();
+                  });
+              }
+
+              private void info(String title, String message) {
+                  new AlertDialog.Builder(this)
+                      .setTitle(title)
+                      .setMessage(message)
+                      .setPositiveButton("Verstanden", null)
+                      .show();
+              }
+
+              private void openWhatsApp() {
+                  Intent launch = getPackageManager()
+                      .getLaunchIntentForPackage("com.whatsapp");
+
+                  if (launch == null) {
+                      launch = getPackageManager()
+                          .getLaunchIntentForPackage("com.whatsapp.w4b");
+                  }
+
+                  if (launch == null) {
+                      info(
+                          "WhatsApp fehlt",
+                          "Installiere zuerst WhatsApp oder WhatsApp Business "
+                          + "aus dem Google Play Store. Öffne danach erneut "
+                          + "den Chat-Starter."
+                      );
+                      return;
+                  }
+
+                  try {
+                      startActivity(launch);
+                  } catch (ActivityNotFoundException | SecurityException error) {
+                      info(
+                          "Öffnen nicht möglich",
+                          "WhatsApp konnte nicht gestartet werden. Prüfe, "
+                          + "ob es installiert und aktiviert ist und sich im "
+                          + "gleichen Android-Profil wie dieser Starter befindet."
+                      );
+                  }
+              }
+          }
+          EOF
+
+      - name: Installierbare Debug-APK bauen
+        run: gradle -p android-project --no-daemon assembleDebug
+
+      - name: APK benennen
+        run: |
+          mkdir -p output
+          cp android-project/app/build/outputs/apk/debug/app-debug.apk \
+             output/chat-starter.apk
+
+      - name: APK zum Download bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chat-Starter-APK
+          path: output/chat-starter.apk
+          if-no-files-found: error
+          retention-days: 14
